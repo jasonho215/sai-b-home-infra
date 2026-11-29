@@ -108,7 +108,7 @@ The rest of `10.0.0.0/8` is excluded from WARP after `10.0.0.0/8` is removed fro
 | Piece | Choice |
 | --- | --- |
 | Region | `ap-singapore-2` |
-| Cluster | Basic OKE, Kubernetes `v1.36.4`, Flannel |
+| Cluster | Basic OKE, Kubernetes `v1.37.1`, Flannel |
 | API | Private endpoint. Pods `10.244.0.0/16`, services `10.96.0.0/16` |
 | Nodes | Two `VM.Standard.E4.Flex`, 1 OCPU and 8 GB each, 50 GB boot |
 | Egress | `0.0.0.0/0` via the NAT gateway. Oracle services use the service gateway |

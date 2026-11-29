@@ -25,13 +25,13 @@ variable "bastion_client_cidrs" {
 }
 
 variable "kubernetes_version" {
-  description = "OKE Kubernetes version. v1.36.4 is the newest non-preview release in ap-singapore-2."
+  description = "OKE Kubernetes version. v1.37.1 is the newest non-preview release in ap-singapore-2."
   type        = string
-  default     = "v1.36.4"
+  default     = "v1.37.1"
 }
 
 variable "node_image_name" {
   description = "x86_64 OKE node image source name. Must match kubernetes_version."
   type        = string
-  default     = "Oracle-Linux-9.8-2026.10.16-0-OKE-1.36.4-2067"
+  default     = "Oracle-Linux-9.8-2026.10.16-0-OKE-1.37.1-2067"
 }
