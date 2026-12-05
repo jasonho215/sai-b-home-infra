@@ -103,7 +103,9 @@ flowchart TB
 | `0.0.0.0/0` | Worker egress through the NAT gateway. |
 | Oracle Services Network | API and worker traffic to Oracle services, through the service gateway. The route destination is `all-xsp-services-in-oracle-services-network`. |
 
-The rest of `10.0.0.0/8` is excluded from WARP after `10.0.0.0/8` is removed from the device profile. The exact holes are `split_tunnel_exclude_add` in `cloudflare/outputs.tf`. Only `10.0.1.0/24`, `10.0.2.0/28`, and `10.0.3.0/24` from that space are sent into the tunnel.
+`cloudflare_zero_trust_device_default_profile.warp` owns the default device profile, including the whole split-tunnel exclude list. The Cloudflare defaults stay, and the rest of `10.0.0.0/8` is excluded except `10.0.1.0/24`, `10.0.2.0/28`, and `10.0.3.0/24`, which are the tunnel routes. `10.0.0.0/24` stays excluded so a home LAN in that range is not sent into the tunnel.
+
+Gemini stays off the tunnel too. Google decides the region from the address it sees, and the Cloudflare One egress is not a region it accepts. The same exclude list names `gemini.google.com`, `generativelanguage.googleapis.com`, `aistudio.google.com`, `makersuite.google.com`, `ai.google.dev`, `alkalimakersuite-pa.clients6.google.com`, and `proactivebackend-pa.googleapis.com`.
 
 | Piece | Choice |
 | --- | --- |
