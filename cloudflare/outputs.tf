@@ -8,6 +8,17 @@ output "mattermost_url" {
   value       = "https://${var.mattermost_hostname}"
 }
 
+output "inbox_url" {
+  description = "Agentic Inbox. Each Hermes role profile has a mailbox on this host."
+  value       = "https://${var.inbox_hostname}"
+}
+
+output "inbox_access_aud" {
+  description = "Access application audience. Wrangler stores this as the Worker secret POLICY_AUD."
+  value       = cloudflare_zero_trust_access_application.agent_inbox.aud
+  sensitive   = true
+}
+
 output "hermes_url" {
   description = "Hermes dashboard URL. Its Access application is separate from Mattermost and the Kubernetes API."
   value       = "https://${var.hermes_hostname}"
@@ -26,4 +37,19 @@ output "private_routes" {
 output "warp_profile_id" {
   description = "Default device profile. Its split-tunnel exclude list is managed in device.tf."
   value       = cloudflare_zero_trust_device_default_profile.warp.policy_id
+}
+
+output "home_desktop_agent_vm_hostname" {
+  description = "Access hostname for home-desktop-agent-vm. Connect with cloudflared access ssh."
+  value       = local.home_desktop_agent_vm_hostname
+}
+
+output "home_desktop_agent_vm_tunnel_id" {
+  description = "cloudflared tunnel that runs on home-desktop-agent-vm."
+  value       = cloudflare_zero_trust_tunnel_cloudflared.orca.id
+}
+
+output "home_desktop_agent_vm_device_profile_id" {
+  description = "Include-mode device profile for home-desktop-agent-vm."
+  value       = cloudflare_zero_trust_device_custom_profile.orca.policy_id
 }

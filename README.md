@@ -2,14 +2,16 @@
 
 Private Oracle Kubernetes Engine cluster for Mattermost, reached only by devices enrolled in the `cowzaap` Cloudflare Zero Trust organization.
 
-Two Terraform roots keep Oracle and Cloudflare credentials apart. Kubernetes releases live under `k8s/` and are installed with Helm.
+Separate Terraform roots keep Oracle, Cloudflare, and GitLab credentials apart. Kubernetes releases live under `k8s/` and are installed with Helm.
 
 ## Layout
 
 | Path | What it owns |
 | --- | --- |
 | `terraform/` | VCN, private OKE cluster, two worker nodes, NAT, bastion |
-| `cloudflare/` | Tunnel `sai-b-home`, WARP device settings, Access, public DNS |
+| `cloudflare/` | Tunnel `sai-b-home`, WARP device settings, Access, public DNS, Agentic Inbox, the home Orca VM |
+| `home-vm/` | Ubuntu Hyper-V guest: Orca server, Access SSH, ProtonVPN, restricted WARP profile |
+| `gitlab/` | One GitLab group access token per Hermes role profile in `project-1010`. The default profile has none |
 | `k8s/platform` | Storage class, Postgres, `cloudflared` |
 | `k8s/agents` | Hermes agents in namespace `agent-pool` |
 | `k8s/` | Mattermost Helm values and `make connect` |
@@ -136,6 +138,7 @@ That restores, mode `600`:
 
 - `terraform/terraform.tfvars` and `terraform/terraform.tfstate`
 - `cloudflare/terraform.tfvars` and `cloudflare/terraform.tfstate`
+- `gitlab/terraform.tfvars`, `gitlab/terraform.tfstate`, and `gitlab/generated/*.env` once those encrypted files exist
 - `terraform/generated/` kubeconfig, worker key, and database password
 - `cloudflare/generated/tunnel_token`
 - `k8s/secrets.yaml` and `k8s/mattermost-values.yaml`
@@ -145,6 +148,7 @@ On a new machine, copy the examples once and fill them in. Do not commit those p
 ```sh
 cp terraform/terraform.tfvars.example terraform/terraform.tfvars
 cp cloudflare/terraform.tfvars.example cloudflare/terraform.tfvars
+cp gitlab/terraform.tfvars.example gitlab/terraform.tfvars
 ```
 
 `bastion_client_cidrs` must include the workstation address Oracle sees. With WARP connected, that is the WARP egress address, not the home ISP address.
@@ -154,6 +158,7 @@ Initialize each root from its own directory:
 ```sh
 make -C terraform init
 make -C cloudflare init
+make -C gitlab init
 ```
 
 ## Provision
@@ -200,6 +205,23 @@ make -C k8s agents
 ```
 
 This deployment is empty. Moving the Agent37 instance is a later copy of a `hermes backup` into this volume, then a restart. Do not run both copies against the same data directory.
+
+The running agent has five profiles: `default`, `dev`, `product-owner`, `qa`, and `tech-lead`. `default` is the home directory itself (bell). The other four are directories under `/opt/data/profiles`. Bell has no GitLab user. Each role profile has a mailbox on https://inbox.cowzaap.dev: `hermes-dev@cowzaap.dev`, `hermes-product-owner@cowzaap.dev`, `hermes-qa@cowzaap.dev`, and `hermes-tech-lead@cowzaap.dev`. Access allows enrolled devices only. Those four addresses are invited to GitLab group `project-1010` as Developer. The accounts do not exist until each invitation is accepted from that mailbox. `glab` on the agent is not configured yet, because a personal access token can only be created after the account exists.
+
+```sh
+make -C gitlab init
+make -C gitlab apply
+```
+
+Apply writes `gitlab/generated/<profile>.env`. That file holds the bot token plus `GIT_AUTHOR_*` and `GIT_COMMITTER_*`. GitLab attributes the commit only when both the author and the committer use that bot's name and noreply email, and the push authenticates with that profile's token. The files are not mounted into the pod yet.
+
+## Home Orca VM
+
+The Windows 10 desktop runs an Ubuntu VM under Hyper-V. Setup for that guest is `home-vm/README.md`.
+
+SSH is `home-desktop-agent-vm.cowzaap.dev` on tunnel `home-desktop-agent-vm`. `sshd` listens on `127.0.0.1` and cloudflared on the VM is the only client. Access allows an enrolled device and excludes the VM's own service-token identity. Do not publish port 22 on the Windows host.
+
+The VM enrolls as `non_identity@cowzaap.cloudflareaccess.com`. Device profile `home-desktop-agent-vm` is Include mode for `mattermost.cowzaap.dev`, `agent-hermes-jasonho.cowzaap.dev`, and `cowzaap.cloudflareaccess.com`. Gateway blocks that identity from `10.0.0.0/8` and from every other `cowzaap.dev` hostname. The Kubernetes API and the inbox exclude it as well. ProtonVPN is the default route. `warp-svc` stays on the physical gateway so those two hostnames do not enter Proton.
 
 ## Mattermost
 

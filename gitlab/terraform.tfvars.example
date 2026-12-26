@@ -1,0 +1,2 @@
+gitlab_token = "replace-with-an-owner-personal-access-token"
+gitlab_group = "project-1010"

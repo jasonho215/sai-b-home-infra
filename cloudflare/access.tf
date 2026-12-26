@@ -42,6 +42,10 @@ resource "cloudflare_zero_trust_access_policy" "kubernetes" {
       integration_uid = cloudflare_zero_trust_device_posture_rule.gateway.id
     }
   }]
+
+  # The Orca VM is enrolled, so posture alone would allow the API.
+  # Exclude removes that identity even when the posture include matches.
+  exclude = local.orca_access_exclude
 }
 
 resource "cloudflare_zero_trust_access_application" "mattermost" {

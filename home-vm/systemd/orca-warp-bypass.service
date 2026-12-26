@@ -1,0 +1,12 @@
+[Unit]
+Description=Send Cloudflare WARP around ProtonVPN
+After=network-online.target warp-svc.service
+Wants=warp-svc.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/orca-warp-bypass apply
+
+[Install]
+WantedBy=multi-user.target

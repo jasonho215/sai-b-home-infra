@@ -1,0 +1,88 @@
+#!/bin/bash
+# Keep the WARP tunnel on the physical gateway. ProtonVPN owns the default
+# route. Included Mattermost and Hermes traffic enters the WARP interface and
+# leaves as packets from warp-svc, so those packets have to stay off Proton.
+set -euo pipefail
+
+state=/var/lib/orca-dev
+table=7070
+mark=0x7070
+
+physical_dev() {
+  ip -4 route show default | awk 'NR == 1 { print $5 }'
+}
+
+physical_gw() {
+  ip -4 route show default | awk 'NR == 1 { print $3 }'
+}
+
+tunnel_dev() {
+  case "$1" in
+    proton* | wg* | warp* | tun* | CloudflareWARP) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+cmd_save() {
+  local dev gw
+  dev="$(physical_dev)"
+  gw="$(physical_gw)"
+  if [[ -z "$dev" || -z "$gw" ]]; then
+    echo "no IPv4 default route" >&2
+    exit 1
+  fi
+  if tunnel_dev "$dev"; then
+    echo "default route is $dev; disconnect ProtonVPN, then save again" >&2
+    exit 1
+  fi
+  install -d -m 0700 "$state"
+  printf '%s\n' "$dev" >"$state/physical-dev"
+  printf '%s\n' "$gw" >"$state/physical-gw"
+  echo "saved $gw via $dev"
+}
+
+cmd_apply() {
+  local dev gw cg
+  if [[ ! -f "$state/physical-dev" || ! -f "$state/physical-gw" ]]; then
+    echo "run: orca-warp-bypass save" >&2
+    exit 1
+  fi
+  dev="$(<"$state/physical-dev")"
+  gw="$(<"$state/physical-gw")"
+  if [[ ! -d /sys/fs/cgroup/system.slice/warp-svc.service ]]; then
+    echo "warp-svc is not running" >&2
+    exit 1
+  fi
+  cg="$(stat -c %i /sys/fs/cgroup/system.slice/warp-svc.service)"
+
+  ip route replace "$gw/32" dev "$dev" scope link table "$table" 2>/dev/null || \
+    ip route replace "$gw/32" dev "$dev" table "$table"
+  while read -r cidr _; do
+    [[ -n "$cidr" ]] || continue
+    ip route replace "$cidr" dev "$dev" scope link table "$table"
+  done < <(ip -4 route show dev "$dev" scope link proto kernel)
+  ip route replace default via "$gw" dev "$dev" table "$table"
+
+  ip rule del fwmark "$mark" lookup "$table" priority 100 2>/dev/null || true
+  ip rule add fwmark "$mark" lookup "$table" priority 100
+
+  nft delete table inet orca_warp 2>/dev/null || true
+  nft -f - <<EOF
+table inet orca_warp {
+  chain output {
+    type route hook output priority mangle; policy accept;
+    meta cgroup $cg meta mark set $mark
+  }
+}
+EOF
+  echo "warp-svc cgroup $cg uses table $table via $gw dev $dev"
+}
+
+case "${1:-}" in
+  save) cmd_save ;;
+  apply) cmd_apply ;;
+  *)
+    echo "usage: orca-warp-bypass save|apply" >&2
+    exit 2
+    ;;
+esac

@@ -42,12 +42,17 @@ decrypt-all:
 	set -- $(BINARY); \
 	while [ "$$#" -ge 2 ]; do \
 		src="$$1"; dest="$$2"; shift 2; \
+		if [ ! -f "$$dest" ]; then echo "skip $$dest"; continue; fi; \
 		echo "decrypt $$dest"; \
 		$(SOPS) decrypt --output-type binary --output "$$src" "$$dest"; \
 		chmod 600 "$$src"; \
 	done; \
 	yaml_plain='$(YAML_PLAIN)'; yaml_enc='$(YAML_ENC)'; \
-	if [ -n "$$yaml_enc" ]; then \
+	if [ -z "$$yaml_enc" ]; then \
+		:; \
+	elif [ ! -f "$$yaml_enc" ]; then \
+		echo "skip $$yaml_enc"; \
+	else \
 		echo "decrypt $$yaml_enc"; \
 		$(SOPS) decrypt --output "$$yaml_plain" "$$yaml_enc"; \
 		chmod 600 "$$yaml_plain"; \
@@ -55,6 +60,7 @@ decrypt-all:
 	set -- $(YAML_FILES); \
 	while [ "$$#" -ge 2 ]; do \
 		src="$$1"; dest="$$2"; shift 2; \
+		if [ ! -f "$$dest" ]; then echo "skip $$dest"; continue; fi; \
 		echo "decrypt $$dest"; \
 		$(SOPS) decrypt --output "$$src" "$$dest"; \
 		chmod 600 "$$src"; \

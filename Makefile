@@ -3,7 +3,7 @@
 #   make decrypt-all
 #   make cleanup
 
-MODULES := terraform cloudflare k8s
+MODULES := terraform cloudflare gitlab k8s
 
 .PHONY: encrypt-all decrypt-all cleanup
 

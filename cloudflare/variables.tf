@@ -22,8 +22,15 @@ variable "mattermost_hostname" {
   default     = "mattermost.cowzaap.dev"
 }
 
+variable "inbox_hostname" {
+  description = "Agentic Inbox hostname. Access allows only devices enrolled in this Zero Trust organization."
+  type        = string
+  default     = "inbox.cowzaap.dev"
+}
+
 variable "hermes_hostname" {
   description = "Hermes dashboard hostname published through the tunnel. Access allows only devices enrolled in this Zero Trust organization."
   type        = string
   default     = "agent-hermes-jasonho.cowzaap.dev"
 }
+

@@ -1,0 +1,14 @@
+[Unit]
+Description=Orca remote server
+After=network-online.target
+
+[Service]
+User=dev
+Group=dev
+Environment=HOME=/home/dev
+ExecStart=/opt/orca-server/bin/orca-ide serve --supervise --bind 127.0.0.1 --port 6768 --pairing-address 127.0.0.1 --refuse-public
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
