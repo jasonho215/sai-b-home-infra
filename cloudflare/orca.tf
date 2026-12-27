@@ -15,6 +15,8 @@ locals {
   # Cloudflare name is <location>-<machine>-<vm>.
   home_desktop_agent_vm          = "home-desktop-agent-vm"
   home_desktop_agent_vm_hostname = "${local.home_desktop_agent_vm}.cowzaap.dev"
+  # Private hostname. WARP resolves it. There is no public DNS record.
+  home_desktop_agent_vm_orca_hostname = "${local.home_desktop_agent_vm}-orca.cowzaap.dev"
 
   orca_team_domain = "cowzaap.cloudflareaccess.com"
   orca_identity    = "non_identity@${local.orca_team_domain}"
@@ -212,7 +214,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "orca" {
     ingress = [
       {
         hostname = local.home_desktop_agent_vm_hostname
-        service  = "ssh://localhost:22"
+        service  = "ssh://127.0.0.1:22"
         origin_request = {
           access = {
             required  = true
@@ -226,6 +228,15 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "orca" {
       },
     ]
   }
+}
+
+# Orca Mobile reaches this name only through WARP. cloudflared on the VM
+# resolves it with /etc/hosts to 127.0.0.1 and connects to port 6768.
+resource "cloudflare_zero_trust_network_hostname_route" "orca" {
+  account_id = var.account_id
+  tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.orca.id
+  hostname   = local.home_desktop_agent_vm_orca_hostname
+  comment    = "Orca on home-desktop-agent-vm. WARP only. No public DNS."
 }
 
 resource "cloudflare_dns_record" "orca_ssh" {

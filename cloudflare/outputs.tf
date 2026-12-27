@@ -39,6 +39,11 @@ output "warp_profile_id" {
   value       = cloudflare_zero_trust_device_default_profile.warp.policy_id
 }
 
+output "home_desktop_agent_vm_orca_hostname" {
+  description = "Private hostname for Orca Mobile. Resolve it through WARP and connect to port 6768."
+  value       = local.home_desktop_agent_vm_orca_hostname
+}
+
 output "home_desktop_agent_vm_hostname" {
   description = "Access hostname for home-desktop-agent-vm. Connect with cloudflared access ssh."
   value       = local.home_desktop_agent_vm_hostname

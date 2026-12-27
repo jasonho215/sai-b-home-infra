@@ -1,0 +1,366 @@
+#!/bin/bash
+# Install the home Orca VM on Ubuntu 26. Run check, then install, from a
+# copy of home-vm/ on the Hyper-V console. The VM does not decrypt secrets.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+import_id=gh:jasonho215
+orca_private_hostname=home-desktop-agent-vm-orca.cowzaap.dev
+tunnel_token=
+service_token=
+failures=0
+
+usage() {
+  cat <<EOF
+usage: sudo $0 check|install --tunnel-token FILE --service-token FILE [--ssh-import-id gh:jasonho215]
+
+check    reports what is missing and changes nothing
+install  installs packages, dev, the tunnel, loopback SSH, WARP, and Orca
+
+Copy the plaintext files from the Mac. Do not copy the .enc files.
+  cloudflare/generated/orca_tunnel_token
+  cloudflare/generated/orca_service_token
+EOF
+  exit 2
+}
+
+ok() { printf 'ok   %s\n' "$*"; }
+bad() { printf 'fail %s\n' "$*" >&2; failures=$((failures + 1)); }
+
+require_root() {
+  if [[ "$(id -u)" -eq 0 ]]; then
+    ok "running as root"
+  else
+    bad "run with sudo from the Hyper-V console"
+  fi
+}
+
+load_os() {
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  if [[ "${ID:-}" == ubuntu && "${VERSION_ID:-}" == 26.* && -n "${VERSION_CODENAME:-}" ]]; then
+    ok "Ubuntu ${VERSION_ID} (${VERSION_CODENAME})"
+  else
+    bad "need Ubuntu 26, found ${ID:-unknown} ${VERSION_ID:-unknown}"
+  fi
+}
+
+check_arch() {
+  case "$(uname -m)" in
+    x86_64 | aarch64) ok "architecture $(uname -m)" ;;
+    *) bad "need x86_64 or aarch64, found $(uname -m)" ;;
+  esac
+}
+
+check_assets() {
+  local path
+  for path in \
+    "$root/ssh/99-orca-dev.conf" \
+    "$root/systemd/ssh.socket.d/listen-local.conf" \
+    "$root/systemd/orca-warp-bypass.service" \
+    "$root/systemd/orca-serve.service" \
+    "$root/scripts/orca-warp-bypass"
+  do
+    if [[ -f "$path" ]]; then
+      ok "found ${path#"$root"/}"
+    else
+      bad "missing ${path#"$root"/}; copy the home-vm directory, not only this script"
+    fi
+  done
+}
+
+check_route() {
+  local dev
+  dev=$(ip -4 route show default | awk 'NR == 1 { print $5 }')
+  if [[ -z "$dev" ]]; then
+    bad "no IPv4 default route"
+    return
+  fi
+  case "$dev" in
+    proton* | wg* | warp* | tun* | CloudflareWARP)
+      bad "default route is $dev; disconnect ProtonVPN before check and install"
+      ;;
+    *) ok "default route is $dev" ;;
+  esac
+}
+
+tcp443() {
+  local host ip
+  host=$1
+  ip=$(getent ahostsv4 "$host" | awk 'NR == 1 { print $1 }' || true)
+  if [[ -z "$ip" ]]; then
+    bad "no IPv4 address for $host"
+    return
+  fi
+  if timeout 10 bash -c "echo >/dev/tcp/${ip}/443" 2>/dev/null; then
+    ok "tcp $host:443"
+  else
+    bad "cannot reach $host:443 over IPv4"
+  fi
+}
+
+check_token_file() {
+  local path=$1 label=$2
+  local raw
+  if [[ -z "$path" || ! -f "$path" ]]; then
+    bad "$label file is missing; copy the plaintext file from the Mac"
+    return
+  fi
+  if [[ "$path" == *.enc ]]; then
+    bad "$label must be the plaintext file, not the .enc file"
+    return
+  fi
+  raw=$(tr -d '[:space:]' <"$path")
+  if [[ "$label" == "tunnel token" ]]; then
+    local padded
+    if [[ "$raw" != eyJ* ]]; then
+      bad "tunnel token must be one line starting with eyJ"
+      return
+    fi
+    padded=$raw
+    case $((${#raw} % 4)) in
+      2) padded=${raw}== ;;
+      3) padded=${raw}= ;;
+    esac
+    if ! printf '%s' "$padded" | base64 -d >/dev/null 2>&1; then
+      bad "tunnel token is not valid base64"
+      return
+    fi
+    ok "tunnel token file"
+  else
+    if ! grep -q '^client_id=.' "$path" || ! grep -q '^client_secret=.' "$path"; then
+      bad "service token file must contain client_id= and client_secret="
+      return
+    fi
+    ok "service token file"
+  fi
+}
+
+check_account() {
+  if id dev >/dev/null 2>&1; then
+    ok "user dev exists"
+  else
+    ok "user dev will be created"
+  fi
+  if [[ -s /home/dev/.ssh/authorized_keys ]]; then
+    ok "dev has an authorized key"
+  else
+    ok "dev key will be imported with ssh-import-id $import_id"
+  fi
+}
+
+cmd_check() {
+  require_root
+  load_os
+  check_arch
+  check_assets
+  check_route
+  tcp443 pkg.cloudflare.com
+  tcp443 pkg.cloudflareclient.com
+  tcp443 github.com
+  check_token_file "$tunnel_token" "tunnel token"
+  check_token_file "$service_token" "service token"
+  check_account
+  if [[ "$failures" -gt 0 ]]; then
+    printf '%s\n' "$failures check(s) failed" >&2
+    exit 1
+  fi
+  printf '%s\n' "checks passed"
+}
+
+apt_cloudflare() {
+  local suite
+  suite=${VERSION_CODENAME}
+  install -d -m 0755 /usr/share/keyrings
+  curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+  printf 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main\n' \
+    >/etc/apt/sources.list.d/cloudflared.list
+  curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+  printf 'deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ %s main\n' "$suite" \
+    >/etc/apt/sources.list.d/cloudflare-client.list
+  apt-get update
+  apt-get install -y curl gnupg openssh-server ssh-import-id cloudflared cloudflare-mesh
+}
+
+ensure_dev() {
+  if ! id dev >/dev/null 2>&1; then
+    adduser --disabled-password --gecos "" dev
+  fi
+  usermod -aG sudo dev
+  if [[ ! -s /home/dev/.ssh/authorized_keys ]]; then
+    sudo -u dev ssh-import-id "$import_id"
+  fi
+  if [[ ! -s /home/dev/.ssh/authorized_keys ]]; then
+    printf '%s\n' "dev has no authorized key; ssh-import-id $import_id imported nothing" >&2
+    exit 1
+  fi
+  chown -R dev:dev /home/dev/.ssh
+  chmod 700 /home/dev/.ssh
+  chmod 600 /home/dev/.ssh/authorized_keys
+}
+
+install_tunnel() {
+  local token
+  token=$(tr -d '[:space:]' <"$tunnel_token")
+  if systemctl cat cloudflared.service >/dev/null 2>&1; then
+    cloudflared service uninstall || true
+  fi
+  cloudflared service install "$token"
+  unset token
+  systemctl --no-pager --lines=15 status cloudflared || true
+}
+
+install_ssh() {
+  if ! grep -q '^Include /etc/ssh/sshd_config.d/\*\.conf' /etc/ssh/sshd_config; then
+    printf '\nInclude /etc/ssh/sshd_config.d/*.conf\n' >>/etc/ssh/sshd_config
+  fi
+  install -d -m 0755 /etc/ssh/sshd_config.d /etc/systemd/system/ssh.socket.d
+  install -m 0644 "$root/ssh/99-orca-dev.conf" /etc/ssh/sshd_config.d/99-orca-dev.conf
+  install -m 0644 "$root/systemd/ssh.socket.d/listen-local.conf" /etc/systemd/system/ssh.socket.d/listen-local.conf
+  sshd -t
+  systemctl daemon-reload
+  systemctl enable ssh.service
+  systemctl restart ssh.service
+  if systemctl cat ssh.socket >/dev/null 2>&1; then
+    systemctl enable ssh.socket
+    systemctl restart ssh.socket
+  fi
+}
+
+install_warp() {
+  local client_id client_secret
+  client_id=$(sed -n 's/^client_id=//p' "$service_token")
+  client_secret=$(sed -n 's/^client_secret=//p' "$service_token")
+  install -d -m 0700 /var/lib/cloudflare-warp
+  systemctl stop warp-svc || true
+  umask 077
+  cat >/var/lib/cloudflare-warp/mdm.xml <<EOF
+<dict>
+  <key>organization</key>
+  <string>cowzaap</string>
+  <key>auth_client_id</key>
+  <string>${client_id}</string>
+  <key>auth_client_secret</key>
+  <string>${client_secret}</string>
+  <key>service_mode</key>
+  <string>warp</string>
+  <key>onboarding</key>
+  <false/>
+  <key>auto_connect</key>
+  <integer>1</integer>
+</dict>
+EOF
+  unset client_id client_secret
+  umask 022
+  systemctl enable warp-svc
+  systemctl restart warp-svc
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if warp-cli --accept-tos registration show 2>&1 | grep -q 'non_identity@'; then
+      warp-cli --accept-tos status || true
+      return
+    fi
+    sleep 2
+  done
+  printf '%s\n' "WARP did not register. Confirm mdm.xml and restart warp-svc." >&2
+  warp-cli --accept-tos registration show || true
+  exit 1
+}
+
+install_bypass() {
+  local i
+  install -m 0755 "$root/scripts/orca-warp-bypass" /usr/local/sbin/orca-warp-bypass
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [[ -d /sys/fs/cgroup/system.slice/warp-svc.service ]] && break
+    sleep 1
+  done
+  orca-warp-bypass save
+  install -m 0644 "$root/systemd/orca-warp-bypass.service" /etc/systemd/system/orca-warp-bypass.service
+  systemctl daemon-reload
+  systemctl enable --now orca-warp-bypass
+}
+
+install_orca() {
+  local arch url
+  case "$(uname -m)" in
+    x86_64) arch=x64 ;;
+    aarch64) arch=arm64 ;;
+  esac
+  url=https://github.com/stablyai/orca/releases/latest/download
+  local work
+  work=$(mktemp -d)
+  (
+    cd "$work"
+    curl -fsSLO "$url/orca-server-linux-$arch.tar.gz" -O "$url/orca-server-sha256sums.txt"
+    sha256sum --check --ignore-missing orca-server-sha256sums.txt
+    install -d /opt/orca-server
+    tar -xzf "orca-server-linux-$arch.tar.gz" -C /opt/orca-server --strip-components=1
+  )
+  rm -rf "$work"
+  install -m 0644 "$root/systemd/orca-serve.service" /etc/systemd/system/orca-serve.service
+  systemctl daemon-reload
+  systemctl enable --now orca-serve
+}
+
+install_private_hostname() {
+  if ! grep -q "$orca_private_hostname" /etc/hosts; then
+    printf '\n127.0.0.1 %s\n' "$orca_private_hostname" >>/etc/hosts
+  fi
+}
+
+cmd_install() {
+  cmd_check
+  load_os
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y curl ca-certificates gnupg
+  apt_cloudflare
+  ensure_dev
+  install_tunnel
+  install_ssh
+  install_warp
+  install_bypass
+  install_orca
+  install_private_hostname
+  cat <<EOF
+
+Installed. SSH is loopback-only and cloudflared is the client.
+Pair Orca from this console:
+
+  sudo -u dev /opt/orca-server/bin/orca-ide pair --address 127.0.0.1
+
+Pair Orca Mobile while the Cloudflare One app is connected to cowzaap:
+
+  sudo -u dev /opt/orca-server/bin/orca-ide pair --mobile --address ws://${orca_private_hostname}:6768
+
+ProtonVPN is still manual. Install the official deb, leave the kill switch off, connect, then:
+
+  sudo orca-warp-bypass apply
+EOF
+}
+
+command=${1:-}
+shift || usage
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --tunnel-token)
+      tunnel_token=${2:-}
+      shift 2
+      ;;
+    --service-token)
+      service_token=${2:-}
+      shift 2
+      ;;
+    --ssh-import-id)
+      import_id=${2:-}
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
+
+case "$command" in
+  check) cmd_check ;;
+  install) cmd_install ;;
+  *) usage ;;
+esac

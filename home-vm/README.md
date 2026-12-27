@@ -29,7 +29,7 @@ flowchart LR
 
 | Piece | What it does |
 | --- | --- |
-| Tunnel `home-desktop-agent-vm` | Runs on the VM. Ingress is `ssh://localhost:22` for `home-desktop-agent-vm.cowzaap.dev`. |
+| Tunnel `home-desktop-agent-vm` | Runs on the VM. Ingress is `ssh://127.0.0.1:22` for `home-desktop-agent-vm.cowzaap.dev`. |
 | Access app `home-desktop-agent-vm` | Enrolled devices only. The VM identity is excluded. |
 | Service token `home-desktop-agent-vm` | Enrolls the VM as `non_identity@cowzaap.cloudflareaccess.com`. |
 | Device profile `home-desktop-agent-vm` | Include mode. WARP carries `mattermost.cowzaap.dev`, `agent-hermes-jasonho.cowzaap.dev`, and `cowzaap.cloudflareaccess.com`. |
@@ -46,73 +46,52 @@ make -C cloudflare apply
 make -C cloudflare encrypt-all
 ```
 
-`cloudflare/generated/orca_tunnel_token` is the cloudflared token. `cloudflare/generated/orca_service_token` is `client_id` and `client_secret`. Copy both to the VM from the Hyper-V console. Do not commit the plaintext files.
+`cloudflare/generated/orca_tunnel_token` is the cloudflared token. `cloudflare/generated/orca_service_token` is `client_id` and `client_secret`. Copy both plaintext files to the VM. Do not copy the `.enc` files, and do not decrypt on the VM.
 
-## VM bootstrap
+## Preliminary checks
 
-Use the Hyper-V console until SSH answers. Create user `dev`, install the packages, then lock SSH to loopback.
+Run these on the Hyper-V console before `install`. The guest is Ubuntu 26.04 (`resolute`). `sshd_config.d` does not exist until `openssh-server` is installed, and `ssh.socket.d` does not exist until it is created. The script creates both, after the `dev` key is in place.
 
-```sh
-sudo apt-get update
-sudo apt-get install -y curl gnupg
-curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" | sudo tee /etc/apt/sources.list.d/cloudflared.list
-curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
-echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
-sudo apt-get update
-sudo apt-get install -y cloudflared cloudflare-mesh
-```
+`scripts/install-orca-vm check` fails until all of these are true:
 
-`cloudflare-mesh` is the daemon and `warp-cli` without a desktop. Ubuntu 26.04 is a published suite.
+| Check | Why it blocks install |
+| --- | --- |
+| Ubuntu 26, `x86_64` or `aarch64` | The WARP apt suite is the Ubuntu codename. cloudflared uses the `any` suite. |
+| Console session run with sudo | Install locks SSH to loopback. An SSH session would drop. |
+| Whole `home-vm/` directory is on the guest | The config files are not already under `/etc`. |
+| Plaintext tunnel token, one line starting with `eyJ` | `cloudflared service install` rejects a path, a `.enc` file, or a pasted fragment. |
+| Plaintext service token with `client_id=` and `client_secret=` | WARP enrollment reads `/var/lib/cloudflare-warp/mdm.xml`. |
+| IPv4 default route is the Hyper-V NIC | Proton, WARP, and WireGuard must be down so the bypass can save that gateway. |
+| TCP 443 to `pkg.cloudflare.com`, `pkg.cloudflareclient.com`, and `github.com` | Packages, the `dev` key, and the Orca tarball come from those hosts. |
 
-Install the tunnel, then the loopback SSH settings from this directory:
+The key for `dev` is imported with `ssh-import-id gh:jasonho215` when `/home/dev/.ssh/authorized_keys` is empty. That is the same key as `~/.ssh/id_ed25519.pub` on the Mac. The script does not wait on stdin, so a Hyper-V paste cannot leave `tee` hanging.
 
-```sh
-sudo cloudflared service install "$(cat orca_tunnel_token)"
-sudo install -m 0644 ssh/99-orca-dev.conf /etc/ssh/sshd_config.d/99-orca-dev.conf
-sudo install -D -m 0644 systemd/ssh.socket.d/listen-local.conf /etc/systemd/system/ssh.socket.d/listen-local.conf
-sudo systemctl daemon-reload
-sudo systemctl restart ssh.socket ssh
-```
-
-Put your public key in `/home/dev/.ssh/authorized_keys`.
-
-Enroll WARP with the service token. Write `/var/lib/cloudflare-warp/mdm.xml` before the first registration:
-
-```xml
-<dict>
-  <key>organization</key>
-  <string>cowzaap</string>
-  <key>auth_client_id</key>
-  <string>CLIENT_ID</string>
-  <key>auth_client_secret</key>
-  <string>CLIENT_SECRET</string>
-  <key>service_mode</key>
-  <string>warp</string>
-  <key>onboarding</key>
-  <false/>
-  <key>auto_connect</key>
-  <integer>1</integer>
-</dict>
-```
+Copy `home-vm/` to the guest, plus the two plaintext token files, then:
 
 ```sh
-sudo install -d -m 0700 /var/lib/cloudflare-warp
-sudo install -m 0600 mdm.xml /var/lib/cloudflare-warp/mdm.xml
-sudo systemctl enable --now warp-svc
-warp-cli registration show
+sudo ./scripts/install-orca-vm check \
+  --tunnel-token /path/orca_tunnel_token \
+  --service-token /path/orca_service_token
+sudo ./scripts/install-orca-vm install \
+  --tunnel-token /path/orca_tunnel_token \
+  --service-token /path/orca_service_token
 ```
+
+`check` changes nothing. `install` adds the apt sources, creates `dev`, imports the key, installs the tunnel, then writes the loopback SSH drop-ins. It enrolls WARP, saves the physical gateway, and installs Orca. `cloudflare-mesh` is the daemon and `warp-cli` without a desktop.
 
 The registration email is `non_identity@cowzaap.cloudflareaccess.com`. The device profile at precedence 100 matches that email. Confirm the client is in Include mode and that `mattermost.cowzaap.dev` is on the include list. Profile changes can take about ten minutes.
 
-Save the physical gateway while ProtonVPN is disconnected, then install the bypass:
+`warp-cli registration show` without `--accept-tos` reports a missing registration on a new install. After `mdm.xml` is in place:
 
 ```sh
-sudo install -m 0755 scripts/orca-warp-bypass /usr/local/sbin/orca-warp-bypass
-sudo orca-warp-bypass save
-sudo install -m 0644 systemd/orca-warp-bypass.service /etc/systemd/system/orca-warp-bypass.service
-sudo systemctl enable --now orca-warp-bypass
+sudo systemctl restart warp-svc
+sudo warp-cli --accept-tos registration show
+sudo warp-cli --accept-tos status
 ```
+
+`registration show` should list `non_identity@cowzaap.cloudflareaccess.com`, and `status` should report `Connected`. A missing registration after the restart means `mdm.xml` was absent when `warp-svc` started, or the Service Auth enrollment policy is not attached.
+
+## ProtonVPN
 
 Install the official Proton VPN package for Ubuntu, not the Flatpak. Sign in, leave the kill switch off, and connect. Linux split tunneling cannot exclude a domain, and the kill switch cannot run beside it. The bypass sends `warp-svc` out the physical gateway. Proton keeps the default route, so cloudflared, Orca, and everything else leave through Proton. After each Proton connect:
 
@@ -133,17 +112,9 @@ Mattermost should pass Access. The inbox should be denied. `curl -4 https://ifco
 
 ## Orca
 
-Install the headless server and run it on loopback. The pairing address is `127.0.0.1`, and `--refuse-public` rejects any other client.
+`install` puts the headless server on loopback. The pairing address is `127.0.0.1`, and `--refuse-public` rejects any other client. Pair from the console after the script finishes:
 
 ```sh
-arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
-base=https://github.com/stablyai/orca/releases/latest/download
-curl -fsSLO "$base/orca-server-linux-$arch.tar.gz" -O "$base/orca-server-sha256sums.txt"
-sha256sum --check --ignore-missing orca-server-sha256sums.txt
-sudo mkdir -p /opt/orca-server
-sudo tar -xzf "orca-server-linux-$arch.tar.gz" -C /opt/orca-server --strip-components=1
-sudo install -m 0644 systemd/orca-serve.service /etc/systemd/system/orca-serve.service
-sudo systemctl enable --now orca-serve
 sudo -u dev /opt/orca-server/bin/orca-ide pair --address 127.0.0.1
 ```
 
@@ -167,3 +138,18 @@ Host orca-serve
 ```
 
 `ssh orca-dev` is the shell. `ssh -N orca-serve` is the Orca port. Paste the pairing URL into Settings, Remote Orca Servers, Add server while that forward is up. Orca SSH worktrees use the `orca-dev` host. Sign Codex, Claude, and git in on the VM. A login on the laptop does not carry over.
+
+## Orca Mobile
+
+`home-desktop-agent-vm-orca.cowzaap.dev` is a private hostname on the same tunnel. It has no public DNS record. The phone resolves it only while the Cloudflare One app is connected to the `cowzaap` team. Cloudflare then sends the connection down the tunnel. On the VM, `/etc/hosts` maps that name to `127.0.0.1`, and cloudflared connects to port 6768.
+
+The path is `ws://home-desktop-agent-vm-orca.cowzaap.dev:6768`. WARP encrypts the phone's traffic to Cloudflare, and the tunnel encrypts the rest. Orca on the VM speaks plain WebSocket on loopback, so this is not `wss://`.
+
+On the VM:
+
+```sh
+grep -q 'home-desktop-agent-vm-orca.cowzaap.dev' /etc/hosts || printf '\n127.0.0.1 home-desktop-agent-vm-orca.cowzaap.dev\n' | sudo tee -a /etc/hosts >/dev/null
+sudo -u dev /opt/orca-server/bin/orca-ide pair --mobile --address ws://home-desktop-agent-vm-orca.cowzaap.dev:6768
+```
+
+Open Orca Mobile, choose **Pair**, and scan the QR code. The server stays on `--bind 127.0.0.1` with `--refuse-public`.

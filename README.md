@@ -217,7 +217,7 @@ Apply writes `gitlab/generated/<profile>.env`. That file holds the bot token plu
 
 ## Home Orca VM
 
-The Windows 10 desktop runs an Ubuntu VM under Hyper-V. Setup for that guest is `home-vm/README.md`.
+The Windows 10 desktop runs an Ubuntu 26 VM under Hyper-V. Setup for that guest is `home-vm/README.md`. `home-vm/scripts/install-orca-vm check` is the preflight; `install` runs only after it passes.
 
 SSH is `home-desktop-agent-vm.cowzaap.dev` on tunnel `home-desktop-agent-vm`. `sshd` listens on `127.0.0.1` and cloudflared on the VM is the only client. Access allows an enrolled device and excludes the VM's own service-token identity. Do not publish port 22 on the Windows host.
 
