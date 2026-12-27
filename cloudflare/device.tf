@@ -66,6 +66,24 @@ locals {
       description = "Gemini. Leave on the local path so Google sees the home address."
     }
   ]
+
+  # A host entry covers that name and its subdomains. Excluded traffic uses
+  # the system route, so with ProtonVPN connected it leaves through Proton.
+  warp_exclude_claude_codex = [
+    for host in [
+      "anthropic.com",
+      "claude.ai",
+      "claude.com",
+      "claudeusercontent.com",
+      "openai.com",
+      "chatgpt.com",
+      "oaistatic.com",
+      "oaiusercontent.com",
+      ] : {
+      host        = host
+      description = "Claude and Codex. Leave on the local path so they use ProtonVPN."
+    }
+  ]
 }
 
 resource "cloudflare_zero_trust_device_default_profile" "warp" {
@@ -93,5 +111,6 @@ resource "cloudflare_zero_trust_device_default_profile" "warp" {
     local.warp_exclude_defaults,
     local.warp_exclude_private_holes,
     local.warp_exclude_gemini,
+    local.warp_exclude_claude_codex,
   )
 }
