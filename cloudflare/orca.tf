@@ -15,7 +15,7 @@ locals {
   # Cloudflare name is <location>-<machine>-<vm>.
   home_desktop_agent_vm          = "home-desktop-agent-vm"
   home_desktop_agent_vm_hostname = "${local.home_desktop_agent_vm}.cowzaap.dev"
-  # Private hostname. WARP resolves it. There is no public DNS record.
+  # Orca Mobile. Cloudflare dials 127.0.0.1:6768, so Orca stays on loopback.
   home_desktop_agent_vm_orca_hostname = "${local.home_desktop_agent_vm}-orca.cowzaap.dev"
 
   orca_team_domain = "cowzaap.cloudflareaccess.com"
@@ -224,19 +224,37 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "orca" {
         }
       },
       {
+        hostname = local.home_desktop_agent_vm_orca_hostname
+        service  = "http://127.0.0.1:6768"
+        origin_request = {
+          access = {
+            required  = true
+            team_name = "cowzaap"
+            aud_tag   = [cloudflare_zero_trust_access_application.orca_mobile.aud]
+          }
+        }
+      },
+      {
         service = "http_status:404"
       },
     ]
   }
 }
 
-# Orca Mobile reaches this name only through WARP. cloudflared on the VM
-# resolves it with /etc/hosts to 127.0.0.1 and connects to port 6768.
-resource "cloudflare_zero_trust_network_hostname_route" "orca" {
-  account_id = var.account_id
-  tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.orca.id
-  hostname   = local.home_desktop_agent_vm_orca_hostname
-  comment    = "Orca on home-desktop-agent-vm. WARP only. No public DNS."
+resource "cloudflare_zero_trust_access_application" "orca_mobile" {
+  account_id                  = var.account_id
+  name                        = "${local.home_desktop_agent_vm}-orca"
+  domain                      = local.home_desktop_agent_vm_orca_hostname
+  type                        = "self_hosted"
+  session_duration            = "24h"
+  app_launcher_visible        = false
+  allow_authenticate_via_warp = true
+  auto_redirect_to_identity   = false
+
+  policies = [{
+    id         = cloudflare_zero_trust_access_policy.orca_ssh.id
+    precedence = 1
+  }]
 }
 
 resource "cloudflare_dns_record" "orca_ssh" {
@@ -247,6 +265,16 @@ resource "cloudflare_dns_record" "orca_ssh" {
   proxied = true
   ttl     = 1
   comment = "SSH to home-desktop-agent-vm. Access gated. Origin listens on localhost."
+}
+
+resource "cloudflare_dns_record" "orca_mobile" {
+  zone_id = var.zone_id
+  name    = local.home_desktop_agent_vm_orca_hostname
+  type    = "CNAME"
+  content = "${cloudflare_zero_trust_tunnel_cloudflared.orca.id}.cfargotunnel.com"
+  proxied = true
+  ttl     = 1
+  comment = "Orca Mobile for home-desktop-agent-vm. Access gated. Origin is 127.0.0.1:6768."
 }
 
 data "cloudflare_zero_trust_tunnel_cloudflared_token" "orca" {

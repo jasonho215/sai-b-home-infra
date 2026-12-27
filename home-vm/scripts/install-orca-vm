@@ -5,7 +5,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 import_id=gh:jasonho215
-orca_private_hostname=home-desktop-agent-vm-orca.cowzaap.dev
+orca_mobile_hostname=home-desktop-agent-vm-orca.cowzaap.dev
 tunnel_token=
 service_token=
 failures=0
@@ -302,19 +302,6 @@ install_orca() {
   systemctl enable --now orca-serve
 }
 
-install_private_hostname() {
-  local ip
-  # Gateway asks cloudflared to resolve this name on the VM. 127.0.0.1 is
-  # rejected, so the answer has to be this machine's own IPv4 address.
-  ip=$(ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1) }')
-  if [[ -z "$ip" ]]; then
-    printf '%s\n' "no IPv4 address for $orca_private_hostname" >&2
-    exit 1
-  fi
-  sed -i "/[[:space:]]${orca_private_hostname//./\\.}\$/d" /etc/hosts
-  printf '%s %s\n' "$ip" "$orca_private_hostname" >>/etc/hosts
-}
-
 cmd_install() {
   cmd_check
   load_os
@@ -328,7 +315,6 @@ cmd_install() {
   install_warp
   install_bypass
   install_orca
-  install_private_hostname
   cat <<EOF
 
 Installed. SSH is loopback-only and cloudflared is the client.
@@ -338,7 +324,7 @@ Pair Orca from this console:
 
 Pair Orca Mobile while the Cloudflare One app is connected to cowzaap:
 
-  sudo -u dev /opt/orca-server/bin/orca-ide pair --mobile --address ws://${orca_private_hostname}:6768
+  sudo -u dev /opt/orca-server/bin/orca-ide pair --mobile --address wss://${orca_mobile_hostname}
 
 ProtonVPN is still manual. Install the official deb, leave the kill switch off, connect, then:
 

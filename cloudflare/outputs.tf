@@ -40,7 +40,7 @@ output "warp_profile_id" {
 }
 
 output "home_desktop_agent_vm_orca_hostname" {
-  description = "Private hostname for Orca Mobile. Resolve it through WARP and connect to port 6768."
+  description = "Access hostname for Orca Mobile. The phone connects with wss on port 443. Origin is 127.0.0.1:6768."
   value       = local.home_desktop_agent_vm_orca_hostname
 }
 

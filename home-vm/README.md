@@ -141,20 +141,16 @@ Host orca-serve
 
 ## Orca Mobile
 
-`home-desktop-agent-vm-orca.cowzaap.dev` is a private hostname on the same tunnel. It has no public DNS record. The phone resolves it only while the Cloudflare One app is connected to the `cowzaap` team. Gateway asks `cloudflared` on the VM to resolve that name, and the answer must be the VM's own IPv4 address. `127.0.0.1` is refused, which is the "did not answer in 25 seconds" failure and WebSocket close code 1006.
+`home-desktop-agent-vm-orca.cowzaap.dev` is a second hostname on the same tunnel. Cloudflare terminates TLS and `cloudflared` on the VM dials `http://127.0.0.1:6768`. Orca stays bound to loopback. Access allows an enrolled device and rejects the VM's own service-token identity. The Cloudflare One app on the phone must be connected to `cowzaap` so Access can recognize the device without a browser login.
 
-The path is `ws://home-desktop-agent-vm-orca.cowzaap.dev:6768`. WARP encrypts the phone's traffic to Cloudflare, and the tunnel encrypts the rest. Orca speaks plain WebSocket, so this is not `wss://`.
-
-On the VM, point the name at the current address and listen on every interface. `--refuse-public` still rejects a public source address.
+If the service was changed to listen on every interface, put it back:
 
 ```sh
-ip=$(ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1) }')
+sudo sed -i 's/--bind 0.0.0.0/--bind 127.0.0.1/' /etc/systemd/system/orca-serve.service
 sudo sed -i '/home-desktop-agent-vm-orca\.cowzaap\.dev$/d' /etc/hosts
-printf '%s home-desktop-agent-vm-orca.cowzaap.dev\n' "$ip" | sudo tee -a /etc/hosts >/dev/null
-sudo sed -i 's/--bind 127.0.0.1/--bind 0.0.0.0/' /etc/systemd/system/orca-serve.service
 sudo systemctl daemon-reload
-sudo systemctl restart orca-serve
-sudo -u dev /opt/orca-server/bin/orca-ide pair --mobile --address ws://home-desktop-agent-vm-orca.cowzaap.dev:6768
+sudo systemctl restart cloudflared orca-serve
+sudo -u dev /opt/orca-server/bin/orca-ide pair --mobile --address wss://home-desktop-agent-vm-orca.cowzaap.dev
 ```
 
-Open Orca Mobile, choose **Pair**, and scan the QR code. Run the `ip=` lines again if the Hyper-V address changes.
+Open Orca Mobile, choose **Pair**, and scan the QR code.
