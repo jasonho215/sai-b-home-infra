@@ -303,9 +303,16 @@ install_orca() {
 }
 
 install_private_hostname() {
-  if ! grep -q "$orca_private_hostname" /etc/hosts; then
-    printf '\n127.0.0.1 %s\n' "$orca_private_hostname" >>/etc/hosts
+  local ip
+  # Gateway asks cloudflared to resolve this name on the VM. 127.0.0.1 is
+  # rejected, so the answer has to be this machine's own IPv4 address.
+  ip=$(ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1) }')
+  if [[ -z "$ip" ]]; then
+    printf '%s\n' "no IPv4 address for $orca_private_hostname" >&2
+    exit 1
   fi
+  sed -i "/[[:space:]]${orca_private_hostname//./\\.}\$/d" /etc/hosts
+  printf '%s %s\n' "$ip" "$orca_private_hostname" >>/etc/hosts
 }
 
 cmd_install() {
