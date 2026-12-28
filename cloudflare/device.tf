@@ -114,3 +114,63 @@ resource "cloudflare_zero_trust_device_default_profile" "warp" {
     local.warp_exclude_claude_codex,
   )
 }
+
+# Onboarding profile that matches personal devices (e.g. MacBook, phone)
+# enrolled as jasonho215@gmail.com. Include mode sends only the private cluster
+# subnets, cowzaap.dev, and the Access team domain through WARP so ProtonVPN
+# can carry Claude, Codex, and general internet traffic without WARP's firewall
+# blocking ProtonVPN's outer tunnel.
+import {
+  to = cloudflare_zero_trust_device_custom_profile.personal
+  id = "e3108199d8c3ee04b18bf1b0a2ab79a2/66b37dd8-aca4-47f3-adbd-1d4e115f8511"
+}
+
+resource "cloudflare_zero_trust_device_custom_profile" "personal" {
+  account_id                     = var.account_id
+  name                           = "Onboarding Device profile: 14/11/2026"
+  description                    = "Personal devices (jasonho215@gmail.com). Include mode for cluster subnets and cowzaap.dev so ProtonVPN carries everything else."
+  enabled                        = true
+  precedence                     = 1000
+  match                          = "identity.email in {\"jasonho215@gmail.com\"}"
+  profile_type                   = "warp"
+  allow_mode_switch              = false
+  allow_updates                  = false
+  allowed_to_leave               = true
+  auto_connect                   = 0
+  captive_portal                 = 180
+  disable_auto_fallback          = false
+  exclude_office_ips             = false
+  register_interface_ip_with_dns = true
+  sccm_vpn_boundary_support      = false
+  switch_locked                  = false
+  uninstall_protection           = false
+  support_url                    = ""
+  tunnel_protocol                = ""
+
+  service_mode_v2 = {
+    mode = "warp"
+  }
+
+  include = concat(
+    [
+      for name, cidr in local.private_routes : {
+        address     = cidr
+        description = "sai-b-home ${name}"
+      }
+    ],
+    [
+      {
+        host        = "cowzaap.dev"
+        description = "cowzaap.dev apex"
+      },
+      {
+        host        = "*.cowzaap.dev"
+        description = "All cowzaap.dev subdomains (SSH, Orca Mobile, Mattermost, Hermes, Inbox)"
+      },
+      {
+        host        = local.orca_team_domain
+        description = "Access team domain required by Include mode"
+      },
+    ],
+  )
+}
